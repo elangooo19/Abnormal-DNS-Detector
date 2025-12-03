@@ -1,0 +1,76 @@
+import pandas as pd
+from sklearn.ensemble import IsolationForest
+from scipy.stats import entropy
+import numpy as np
+import tldextract
+from google.colab import files
+
+print("📂 Upload your DNS Log CSV file...")
+uploaded = files.upload()
+file_name = list(uploaded.keys())[0]
+
+# --- FIX FOR UnicodeDecodeError ---
+encodings_to_try = ["utf-8", "latin1", "ISO-8859-1", "cp1252"]
+
+for enc in encodings_to_try:
+    try:
+        df = pd.read_csv(file_name, encoding=enc)
+        print(f"\n✅ File loaded successfully using encoding: {enc}")
+        break
+    except Exception as e:
+        print(f"❌ Failed with encoding {enc}, trying next...")
+else:
+    raise ValueError("❌ Could not read the file with common encodings")
+
+display(df.head())
+
+def calc_entropy(domain):
+    try:
+        return entropy(list(str(domain)))
+    except:
+        return 0
+
+def extract_subdomains(domain):
+    try:
+        ext = tldextract.extract(domain)
+        return ext.subdomain.count('.') + 1 if ext.subdomain else 0
+    except:
+        return 0
+
+df["domain_len"] = df["domain"].apply(lambda x: len(str(x)))
+df["entropy"] = df["domain"].apply(calc_entropy)
+df["subdomains"] = df["domain"].apply(extract_subdomains)
+
+# Add query_count if missing
+if "query_count" not in df.columns:
+    df["query_count"] = 1
+
+features = ["domain_len", "entropy", "subdomains", "query_count"]
+X = df[features]
+
+print("\n🧠 Extracted Features:")
+display(X.head())
+
+print("\n🤖 Training Isolation Forest...")
+model = IsolationForest(
+    contamination=0.08,
+    n_estimators=150,
+    random_state=42
+)
+model.fit(X)
+
+df["anomaly"] = model.predict(X)
+
+
+abnormal_df = df[df["anomaly"] == -1]
+
+print("\n🚨 Abnormal DNS Queries Detected:", abnormal_df.shape[0])
+display(abnormal_df)
+
+output_file = "abnormal_dns_detected.csv"
+abnormal_df.to_csv(output_file, index=False)
+
+print("\n📥 Downloading Abnormal DNS Report...")
+files.download(output_file)
+
+print("\n✅ DONE — Unicode-safe Abnormal DNS Detector Completed!")
